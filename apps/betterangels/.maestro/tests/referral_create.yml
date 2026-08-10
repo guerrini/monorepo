@@ -1,0 +1,86 @@
+appId: ${MAESTRO_APP_ID}
+---
+# FE-28-test — the full Create Referral flow, end to end through the real API.
+#
+# This is the only test that crosses the client/server seam: it submits via the
+# `createReferral` GraphQL mutation and then asserts the values come back on the
+# refetched list. Unit tests cover assembly; only this proves the round-trip.
+# (See GAP-22 — the mutation has no backend API-layer test either.)
+#
+# Preconditions:
+#   - at least one client, and at least one APPROVED shelter
+#   - `ffReferrals` enabled
+
+- runFlow: ../lib/framework/start_test.yml
+
+- runFlow: ../steps/referrals/open_referrals_tab.yml
+
+- runFlow: ../steps/referrals/clear_any_draft.yml
+
+# ── Start a new referral ────────────────────────────────────────────────────
+- tapOn:
+    id: create-referral-btn
+
+- assertVisible:
+    id: referral-intake-screen
+
+- assertVisible: 'Required Information for Referral'
+
+# ── Answer required intake fields ───────────────────────────────────────────
+# Storage is the field the docs mark required; Transportation gives us a second
+# value so the assertion below can't pass on a single-field fluke.
+- scrollUntilVisible:
+    element:
+      id: storage-AMNESTY_LOCKERS-btn
+    direction: DOWN
+    timeout: 10000
+
+- tapOn:
+    id: storage-AMNESTY_LOCKERS-btn
+
+- scrollUntilVisible:
+    element:
+      id: transportation-AUTOMOBILE-btn
+    direction: DOWN
+    timeout: 10000
+
+- tapOn:
+    id: transportation-AUTOMOBILE-btn
+
+# ── Pick a shelter ──────────────────────────────────────────────────────────
+- tapOn:
+    id: intake-next-btn
+
+- assertVisible:
+    id: shelter-picker-screen
+
+- assertVisible: 'Select a Shelter'
+
+# tap the radio, not the row — the row also contains the "View in Shelter
+# Directory" link, and a centre-tap on the row opens the browser instead
+- tapOn:
+    id: shelter-option-radio
+    index: 0
+
+- tapOn:
+    id: submit-referral-btn
+
+# ── Submitted: back on the list, values round-tripped from the server ───────
+- assertVisible: 'Referral submitted successfully!'
+
+- assertVisible:
+    id: referrals-screen
+
+# the draft is consumed on success, so the create button returns
+- assertVisible:
+    id: create-referral-btn
+
+- assertNotVisible:
+    id: referral-draft-card
+
+# the intake values survived submit → server → refetch.
+# regex: they render inside one summary line —
+# "Intake (temporary): storage: AMNESTY_LOCKERS · transportation: AUTOMOBILE"
+- assertVisible: '.*storage: AMNESTY_LOCKERS.*'
+
+- assertVisible: '.*transportation: AUTOMOBILE.*'

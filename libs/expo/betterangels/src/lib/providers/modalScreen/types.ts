@@ -13,6 +13,8 @@ export type TShowModalScreenProps = {
   presentation?: TModalPresentationType;
   title?: string;
   hideHeader?: boolean;
+  // keep the header bar (title) but drop the "x" close button
+  hideClose?: boolean;
   onClose?: null | noOpFn;
 };
 export interface IModalScreenContext {
@@ -20,6 +22,7 @@ export interface IModalScreenContext {
   content: ReactNode | null;
   presentation: TModalPresentationType;
   hideHeader?: boolean;
+  hideClose?: boolean;
   title?: string;
 }
 
@@ -27,5 +30,6 @@ export type IModalScreenState = {
   presentation: TModalPresentationType;
   title: string;
   hideHeader: boolean;
+  hideClose: boolean;
   renderContent: ((api: TRenderContentApi) => ReactNode) | null;
 };

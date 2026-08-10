@@ -23,6 +23,7 @@ const DEFAULT_MODAL_STATE: IModalScreenState = {
   presentation: DEFAULT_PRESENTATION,
   title: '',
   hideHeader: false,
+  hideClose: false,
   renderContent: null,
 };
 
@@ -72,13 +73,21 @@ export const ModalScreenProvider = ({ children }: { children: ReactNode }) => {
 
   const showModalScreen = useCallback(
     (props: TShowModalScreenProps) => {
-      const { renderContent, presentation, title, hideHeader, onClose } = props;
+      const {
+        renderContent,
+        presentation,
+        title,
+        hideHeader,
+        hideClose,
+        onClose,
+      } = props;
 
       setModal({
         renderContent,
         presentation: presentation ?? DEFAULT_PRESENTATION,
         title: title ?? '',
         hideHeader: !!hideHeader,
+        hideClose: !!hideClose,
       });
 
       onCloseCallbackRef.current = onClose ?? null;
@@ -121,6 +130,7 @@ export const ModalScreenProvider = ({ children }: { children: ReactNode }) => {
         presentation: modal.presentation,
         content: resolvedContent,
         hideHeader: modal.hideHeader,
+        hideClose: modal.hideClose,
         title: modal.title,
       }}
     >

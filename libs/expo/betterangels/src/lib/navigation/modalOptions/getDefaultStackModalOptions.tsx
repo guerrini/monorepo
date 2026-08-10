@@ -1,5 +1,5 @@
 import { Colors } from '@monorepo/expo/shared/static';
-import { TModalPresentationType } from '../../providers';
+import type { TModalPresentationType } from '../../providers';
 import { HeaderLeftButton } from '../HeaderLeftButton';
 import { defaultModalNavOpts } from './config';
 import { getModalCloseBtn } from './getModalCloseBtn';
@@ -8,11 +8,12 @@ type TProps = {
   title?: string;
   presentation?: TModalPresentationType;
   hideHeader?: boolean;
+  hideClose?: boolean;
   onClose?: null | (() => void);
 };
 
 export function getDefaultStackModalOptions(props?: TProps) {
-  const { presentation, hideHeader, title, onClose } = props || {};
+  const { presentation, hideHeader, hideClose, title, onClose } = props || {};
 
   if (hideHeader) {
     return {
@@ -21,12 +22,16 @@ export function getDefaultStackModalOptions(props?: TProps) {
     };
   }
 
+  // keep the title bar but drop the "x" when hideClose is set
+  const closeBtn =
+    onClose && !hideClose ? () => getModalCloseBtn({ onClose }) : undefined;
+
   if (presentation === 'modal') {
     return {
       ...defaultModalNavOpts.modal,
       presentation,
       title: title || '',
-      headerRight: onClose ? () => getModalCloseBtn({ onClose }) : undefined,
+      headerRight: closeBtn,
     };
   }
 
@@ -35,7 +40,7 @@ export function getDefaultStackModalOptions(props?: TProps) {
       ...defaultModalNavOpts.fullScreenModal,
       presentation,
       title: title || '',
-      headerRight: onClose ? () => getModalCloseBtn({ onClose }) : undefined,
+      headerRight: closeBtn,
     };
   }
 
