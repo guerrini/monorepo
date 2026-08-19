@@ -191,7 +191,6 @@ class TaskMutationTestCase(GraphQLBaseTestCase, TaskGraphQLUtilsMixin):
         self.assertIn("violates", error_message)
 
 
-@ignore_warnings(category=UserWarning)
 class TaskOrgScopingMutationTestCase(GraphQLBaseTestCase, TaskGraphQLUtilsMixin):
     """Tasks must be created, updated, and deleted in the active (header) organization."""
 

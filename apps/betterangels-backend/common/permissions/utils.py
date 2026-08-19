@@ -261,28 +261,15 @@ def resolve_organization_id(info: Info, *, allow_implicit: bool) -> str:
 def require_organization_id(info: Info) -> str:
     """Return the active organization ID, for use *inside a permission extension*.
 
-    Raises ``DjangoNoPermission`` when the ``X-Organization-ID`` header is
-    absent.  That exception is strawberry-django's internal signal: it is
-    caught in ``DjangoPermissionExtension.resolve`` and turned into the
-    extension's configured denial.  It is only caught around the call to
-    ``resolve_for_user``, so it must be raised from within that call stack —
-    raised anywhere else (an ``__init__``, a ``resolve`` override running
-    before ``super()``) it escapes the framework and surfaces as a raw
-    error instead of a typed one.
-
-    Resolver *bodies* want ``get_current_organization`` instead, which
-    reports the same condition with an exception the resolver layer knows
-    how to render.
+    Raises ``DjangoNoPermission``, which strawberry-django only catches around
+    ``resolve_for_user``.  Resolver *bodies* want ``get_current_organization``.
     """
     org_id = info.context.request.organization_id
     if org_id is None:
         raise DjangoNoPermission("Organization ID (X-Organization-ID header) is required.")
 
-    # The header is client-supplied, so it may not be a usable primary key.
-    # Left alone it reaches the ORM inside a filter and raises ValueError from
-    # within the query ("Field 'id' expected a number but got 'abc'"), which
-    # escapes as an unhandled error rather than a denial.  ``to_python`` is the
-    # field's own coercion, so this stays correct if the key type ever changes.
+    # A client-supplied header need not be a usable primary key; unvalidated it
+    # raises ValueError from inside the query rather than reading as a denial.
     try:
         Organization._meta.pk.to_python(org_id)
     except ValidationError:

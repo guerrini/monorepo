@@ -128,7 +128,7 @@ class Mutation:
     # HasOrgPerm (no object yet, e.g. create) or via PermissionedQuerySet's
     # organization_field (scoping an existing record).  Reads (notes/note via
     # HasRetvalPerm) are platform-shared by design — all orgs can see client
-    # interactions across orgs.  See docs/teams_org_scoping.md.
+    # interactions across orgs.  See docs/permissions.md.
 
     # Notes
     @strawberry_django.mutation(
@@ -258,11 +258,8 @@ class Mutation:
     def delete_note(self, info: Info, data: DeleteDjangoObjectInput) -> NoteType:
         """Delete a note, scoped to the active organization.
 
-        Returns the deleted instance so the mutation can keep its existing
-        ``NoteType`` return shape rather than the ``DeletedObjectType`` the
-        newer delete mutations use — changing it would break clients.  Only
-        ``id`` is meaningful on the result: the row is gone, so any field
-        that resolves through a relation reads an empty set.
+        Returns ``NoteType`` rather than ``DeletedObjectType`` for client
+        compatibility; only ``id`` is meaningful on the result (#2338).
         """
         qs = permissioned_qs(info, Note)
         note = get_object_or_permission_error(

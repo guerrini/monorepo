@@ -1035,7 +1035,6 @@ class NoteRevertMutationTestCase(NoteGraphQLBaseTestCase, TaskGraphQLUtilsMixin)
         self.assertEqual(note.purpose, "Discarded Purpose")
 
 
-@ignore_warnings(category=UserWarning)
 class NoteOrgScopingMutationTestCase(NoteGraphQLBaseTestCase):
     """Notes must be created/updated in the active (header) organization."""
 

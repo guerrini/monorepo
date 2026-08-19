@@ -10,7 +10,6 @@ deleted.  The visibility half lives in ``test_queries.py``.
 from typing import Any, Dict
 
 from accounts.tests.baker_recipes import organization_recipe
-from django.test import ignore_warnings
 from model_bakery import baker
 from teams.models import Team
 from unittest_parametrize import parametrize
@@ -105,7 +104,6 @@ class TeamMutationTestCase(TeamGraphQLUtilsMixin):
         self.assertFalse(Team.objects.filter(id=team.pk).exists())
 
 
-@ignore_warnings(category=UserWarning)
 class TeamMutationOrgScopingTestCase(TeamGraphQLBaseTestCase):
     # -- createTeam ---------------------------------------------------------
 
