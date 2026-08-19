@@ -214,7 +214,9 @@ class ResolveShelterPhotoUploadsMutationTest(ShelterTestCase, TestCase):
         ]
         initial_count = ShelterPhoto.objects.count()
 
-        expected_query_count = 6
+        # The 7th is waffle reading the imgproxy_enabled switch, which it caches;
+        # this counted 6 while the shared cache happened to be warm.
+        expected_query_count = 7
         with self.assertNumQueriesWithoutCache(expected_query_count):
             response = self.execute_graphql(
                 self.MUTATION,
