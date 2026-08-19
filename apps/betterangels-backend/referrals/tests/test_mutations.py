@@ -67,16 +67,24 @@ class UpdateReferralOrgScopingTestCase(GraphQLBaseTestCase):
         self.assertEqual(messages[0]["message"], "You do not have permission to update this referral.")
         self.assertEqual(Referral.objects.get(pk=self.referral.pk).notes, "Original notes")
 
-    def test_denied_without_the_org_header(self) -> None:
+    def test_without_the_org_header_adopts_the_callers_organization(self) -> None:
+        """App builds predating #2330 send no header; ``allow_implicit_org`` keeps them working."""
         self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
 
-        response = self._update("Should not update")
+        response = self._update("Updated headerless")
 
-        self.assertEqual(
-            response["errors"][0]["message"],
-            "You do not have permission to perform this action in this organization.",
+        self.assertEqual(response["data"]["updateReferral"]["notes"], "Updated headerless")
+
+    def test_without_the_org_header_still_denies_another_organizations_referral(self) -> None:
+        other_org_referral = baker.make(Referral, organization=self.org_2)
+        self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
+
+        response = self.execute_graphql(
+            UPDATE_REFERRAL, {"data": {"id": str(other_org_referral.pk), "notes": "Should not update"}}
         )
-        self.assertEqual(Referral.objects.get(pk=self.referral.pk).notes, "Original notes")
+
+        messages = response["data"]["updateReferral"]["messages"]
+        self.assertEqual(messages[0]["message"], "You do not have permission to update this referral.")
 
     def test_unknown_id_reads_as_a_denial_not_a_server_error(self) -> None:
         """Regression: a bare ``qs.get()`` raised ``Referral.DoesNotExist``."""

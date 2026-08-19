@@ -48,7 +48,9 @@ class Query:
 
 @strawberry.type
 class Mutation:
-    @strawberry_django.mutation(permission_classes=[IsAuthenticated], extensions=[HasOrgPerm(Task.perms.ADD)])
+    @strawberry_django.mutation(
+        permission_classes=[IsAuthenticated], extensions=[HasOrgPerm(Task.perms.ADD, allow_implicit_org=True)]
+    )
     def create_task(self, info: Info, data: CreateTaskInput) -> TaskType:
         current_user = cast(User, get_current_user(info))
         permission_group = permission_group_for_request(info, template=CASEWORKER)
@@ -88,7 +90,14 @@ class Mutation:
 
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
-        extensions=[PermissionedQuerySet(model=Task, perms=[Task.perms.CHANGE], organization_field="organization_id")],
+        extensions=[
+            PermissionedQuerySet(
+                model=Task,
+                perms=[Task.perms.CHANGE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            )
+        ],
     )
     def update_task(self, info: Info, data: UpdateTaskInput) -> TaskType:
         qs = permissioned_qs(info, Task)
@@ -114,7 +123,14 @@ class Mutation:
 
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
-        extensions=[PermissionedQuerySet(model=Task, perms=[Task.perms.DELETE], organization_field="organization_id")],
+        extensions=[
+            PermissionedQuerySet(
+                model=Task,
+                perms=[Task.perms.DELETE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            )
+        ],
     )
     def delete_task(self, info: Info, data: DeleteDjangoObjectInput) -> DeletedObjectType:
         qs = permissioned_qs(info, Task)

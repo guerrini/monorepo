@@ -2,7 +2,7 @@ from functools import reduce
 from operator import or_
 from typing import Any, Callable, Optional, Sequence, Type, Union
 
-from common.permissions.utils import require_organization_id
+from common.permissions.utils import resolve_organization_id
 from django.db.models import Model, Q, QuerySet
 from django.db.models.constants import LOOKUP_SEP
 from strawberry.types.info import Info
@@ -66,6 +66,10 @@ class PermissionedQuerySet(HasRetvalPerm):
         reachable through more than one relation.  ``None`` opts out of org
         scoping entirely and must be justified in a comment at the call
         site: it means the records are shared across organizations.
+    allow_implicit_org : bool
+        When the header is absent, adopt the caller's only organization
+        instead of refusing.  For app builds predating #2330; removed by
+        #2345.
     """
 
     def __init__(
@@ -74,6 +78,7 @@ class PermissionedQuerySet(HasRetvalPerm):
         *,
         model: Type[Model],
         organization_field: Union[str, Sequence[str], None],
+        allow_implicit_org: bool = False,
         message: Optional[str] = None,
         use_directives: bool = True,
         target: Optional[PermTarget] = None,
@@ -99,6 +104,7 @@ class PermissionedQuerySet(HasRetvalPerm):
             with_superuser=with_superuser,
         )
         self.model = model
+        self.allow_implicit_org = allow_implicit_org
 
         if organization_field is None:
             self.organization_fields: Optional[list[str]] = None
@@ -116,10 +122,10 @@ class PermissionedQuerySet(HasRetvalPerm):
         if self.organization_fields is None:
             return qs
 
-        # Raises DjangoNoPermission when the header is missing.  Safe here
-        # because _prepare_qs is only called from resolve_for_user_with_perms,
+        # Raises DjangoNoPermission when the header is required and absent.
+        # Safe here because _prepare_qs runs under resolve_for_user_with_perms,
         # inside the frame where the framework catches that signal.
-        org_id = require_organization_id(info)
+        org_id = resolve_organization_id(info, allow_implicit=self.allow_implicit_org)
 
         org_q = reduce(or_, (Q(**{f: org_id}) for f in self.organization_fields))
 

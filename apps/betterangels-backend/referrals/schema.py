@@ -81,7 +81,12 @@ class Mutation:
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
         extensions=[
-            PermissionedQuerySet(model=Referral, perms=[Referral.perms.CHANGE], organization_field="organization_id")
+            PermissionedQuerySet(
+                model=Referral,
+                perms=[Referral.perms.CHANGE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            )
         ],
     )
     def update_referral(self, info: Info, data: UpdateReferralInput) -> ReferralType:

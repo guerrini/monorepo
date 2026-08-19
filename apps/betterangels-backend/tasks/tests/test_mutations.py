@@ -217,6 +217,28 @@ class TaskOrgScopingMutationTestCase(GraphQLBaseTestCase, TaskGraphQLUtilsMixin)
         task_id = response["data"]["createTask"]["id"]
         self.assertEqual(Task.objects.get(pk=task_id).organization_id, self.org_2.pk)
 
+    def test_create_task_without_the_org_header_adopts_the_callers_only_organization(self) -> None:
+        self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
+
+        response = self.create_task_fixture({"summary": "Headerless task"})
+
+        task_id = response["data"]["createTask"]["id"]
+        self.assertEqual(Task.objects.get(pk=task_id).organization_id, self.org_1.pk)
+
+    def test_create_task_without_the_org_header_denied_for_a_multi_org_caller(self) -> None:
+        """A create has to name one organization, and two memberships name none."""
+        self.org_2.add_user(self.org_1_case_manager_1)
+        OrgRoleManager(self.org_2).add_roles(self.org_1_case_manager_1, CASEWORKER)
+        self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
+
+        response = self.create_task_fixture({"summary": "Ambiguous task"})
+
+        self.assertEqual(
+            response["errors"][0]["message"],
+            "You do not have permission to perform this action in this organization.",
+        )
+        self.assertFalse(Task.objects.filter(summary="Ambiguous task").exists())
+
     def test_update_task_preserves_team_when_team_id_omitted(self) -> None:
         response = self.update_task_fixture({"id": self.task_id, "summary": "Amended summary"})
 

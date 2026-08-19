@@ -248,6 +248,26 @@ def get_current_organization(info: Info) -> str:
     return str(info.context.request.organization_id)
 
 
+def resolve_organization_id(info: Info, *, allow_implicit: bool) -> str:
+    """Return the active organization ID, adopting the caller's only one when *allow_implicit*.
+
+    Adoption writes back to ``request.organization_id`` so the resolver body
+    and any later extension read the same organization the permission check
+    used, rather than re-deriving it from the header that was never sent.
+    """
+    from accounts.selectors import organization_get_sole_for_member
+
+    if allow_implicit and info.context.request.organization_id is None:
+        organization = organization_get_sole_for_member(user=get_current_user(info))
+
+        if organization is None:
+            raise DjangoNoPermission("Organization ID (X-Organization-ID header) is required.")
+
+        info.context.request.organization_id = str(organization.pk)
+
+    return require_organization_id(info)
+
+
 def require_organization_id(info: Info) -> str:
     """Return the active organization ID, for use *inside a permission extension*.
 

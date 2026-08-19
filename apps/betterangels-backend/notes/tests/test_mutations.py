@@ -5,6 +5,7 @@ from accounts.role_manager import OrgRoleManager
 from common.models import Location
 from django.test import ignore_warnings
 from django.utils import timezone
+from model_bakery import baker
 from notes.groups import CASEWORKER
 from notes.models import Note, OrganizationService, ServiceRequest
 from notes.tests.utils import NoteGraphQLBaseTestCase
@@ -1071,6 +1072,51 @@ class NoteOrgScopingMutationTestCase(NoteGraphQLBaseTestCase):
         note_id = response["data"]["createNote"]["id"]
         self.assertEqual(Note.objects.get(pk=note_id).organization_id, self.org_2.pk)
 
+    def test_create_note_without_the_org_header_adopts_the_callers_only_organization(self) -> None:
+        self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
+
+        response = self._create_note_fixture(
+            {
+                "purpose": "Headerless note",
+                "publicDetails": "Created by a build predating #2330",
+                "clientProfile": self.client_profile_1.pk,
+            }
+        )
+
+        note_id = response["data"]["createNote"]["id"]
+        self.assertEqual(Note.objects.get(pk=note_id).organization_id, self.org_1.pk)
+
+    def test_create_note_without_the_org_header_denied_for_a_multi_org_caller(self) -> None:
+        """A create has to name one organization, and two memberships name none."""
+        self.org_2.add_user(self.org_1_case_manager_1)
+        OrgRoleManager(self.org_2).add_roles(self.org_1_case_manager_1, CASEWORKER)
+        self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
+
+        response = self._create_note_fixture(
+            {
+                "purpose": "Ambiguous note",
+                "publicDetails": "No header, two organizations",
+                "clientProfile": self.client_profile_1.pk,
+            }
+        )
+
+        self.assertEqual(
+            response["errors"][0]["message"],
+            "You do not have permission to perform this action in this organization.",
+        )
+        self.assertFalse(Note.objects.filter(purpose="Ambiguous note").exists())
+
+    def test_update_note_without_the_org_header_adopts_the_callers_organization(self) -> None:
+        """``update_note`` re-reads the organization to resolve a permission group,
+        so adoption has to reach the resolver body and not just the queryset.
+        """
+        self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
+
+        response = self._update_note_fixture({"id": self.note["id"], "purpose": "Headerless amendment"})
+
+        self.assertIsNone(response.get("errors"))
+        self.assertEqual(Note.objects.get(pk=self.note["id"]).purpose, "Headerless amendment")
+
     def test_update_note_denied_when_active_org_differs(self) -> None:
         # org_1_case_manager_1 is not a member of org_2.
         self._set_active_org(self.org_2)
@@ -1088,28 +1134,26 @@ class NoteOrgScopingMutationTestCase(NoteGraphQLBaseTestCase):
 
         self.assertIsNotNone(response["data"]["updateNoteLocation"]["messages"])
 
-    def test_update_note_location_denied_without_the_org_header(self) -> None:
-        """Regression: a missing header used to reach the filter as ``"None"``.
-
-        ``update_note_location`` has no ``HasOrgPerm`` to reject the request
-        up front, so the sentinel travelled all the way into
-        ``filter(organization_id="None")`` and came back as
-        ``ValueError: Field 'id' expected a number but got 'None'`` — a 500
-        that says nothing about the header.  It must read as a denial.
-
-        The denial is raised by the extension, so it lands in ``errors``
-        rather than as an ``OperationInfo`` — the same shape ``HasOrgPerm``
-        produces for a headerless request, and with the same message.
-        """
+    def test_update_note_location_without_the_org_header_adopts_the_callers_organization(self) -> None:
+        """App builds predating #2330 send no header; ``allow_implicit_org`` keeps them working."""
         self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
 
         response = self._update_note_location_fixture(self._org_scoping_location_variables())
 
-        self.assertEqual(
-            response["errors"][0]["message"],
-            "You do not have permission to perform this action in this organization.",
-        )
-        self.assertIsNone(Note.objects.get(pk=self.note["id"]).location)
+        self.assertIsNone(response.get("errors"))
+        self.assertIsNotNone(Note.objects.get(pk=self.note["id"]).location)
+
+    def test_update_note_location_without_the_org_header_still_denies_another_organizations_note(self) -> None:
+        """Adoption picks the caller's organization, which is not the note's."""
+        other_org_note = baker.make(Note, organization=self.org_2)
+        self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
+
+        variables = self._org_scoping_location_variables()
+        variables["id"] = str(other_org_note.pk)
+        response = self._update_note_location_fixture(variables)
+
+        self.assertIsNotNone(response["data"]["updateNoteLocation"]["messages"])
+        self.assertIsNone(Note.objects.get(pk=other_org_note.pk).location)
 
     def test_update_note_location_denied_with_a_malformed_org_header(self) -> None:
         """The header is client-supplied, so it need not be a usable id at all.

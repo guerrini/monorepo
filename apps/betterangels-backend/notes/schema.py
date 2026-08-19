@@ -131,7 +131,9 @@ class Mutation:
     # interactions across orgs.  See docs/teams_org_scoping.md.
 
     # Notes
-    @strawberry_django.mutation(permission_classes=[IsAuthenticated], extensions=[HasOrgPerm(NotePermissions.ADD)])
+    @strawberry_django.mutation(
+        permission_classes=[IsAuthenticated], extensions=[HasOrgPerm(NotePermissions.ADD, allow_implicit_org=True)]
+    )
     def create_note(self, info: Info, data: CreateNoteInput) -> NoteType:
         """
         Create a note with optional nested relations (location, services, tasks).
@@ -169,7 +171,12 @@ class Mutation:
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
         extensions=[
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id")
+            PermissionedQuerySet(
+                model=Note,
+                perms=[NotePermissions.CHANGE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            )
         ],
     )
     def update_note(self, info: Info, data: UpdateNoteInput) -> NoteType:
@@ -198,7 +205,12 @@ class Mutation:
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
         extensions=[
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id")
+            PermissionedQuerySet(
+                model=Note,
+                perms=[NotePermissions.CHANGE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            )
         ],
     )
     def update_note_location(self, info: Info, data: UpdateNoteLocationInput) -> NoteType:
@@ -213,7 +225,12 @@ class Mutation:
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
         extensions=[
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id")
+            PermissionedQuerySet(
+                model=Note,
+                perms=[NotePermissions.CHANGE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            )
         ],
     )
     def revert_note(self, info: Info, data: RevertNoteInput) -> NoteType:
@@ -230,7 +247,12 @@ class Mutation:
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
         extensions=[
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.DELETE], organization_field="organization_id")
+            PermissionedQuerySet(
+                model=Note,
+                perms=[NotePermissions.DELETE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            )
         ],
     )
     def delete_note(self, info: Info, data: DeleteDjangoObjectInput) -> NoteType:
@@ -256,8 +278,13 @@ class Mutation:
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
         extensions=[
-            HasOrgPerm(ServiceRequestPermissions.ADD),
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id"),
+            HasOrgPerm(ServiceRequestPermissions.ADD, allow_implicit_org=True),
+            PermissionedQuerySet(
+                model=Note,
+                perms=[NotePermissions.CHANGE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            ),
         ],
     )
     def create_note_service_request(self, info: Info, data: CreateNoteServiceRequestInput) -> ServiceRequestType:
@@ -292,6 +319,7 @@ class Mutation:
                 # one from the note it hangs off, and a note references it as
                 # either provided or requested.
                 organization_field=["provided_notes__organization_id", "requested_notes__organization_id"],
+                allow_implicit_org=True,
             )
         ],
     )
@@ -416,7 +444,12 @@ class Mutation:
         permission_classes=[IsAuthenticated],
         extensions=[
             HasPerm(Attachment.perms.ADD),
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id"),
+            PermissionedQuerySet(
+                model=Note,
+                perms=[NotePermissions.CHANGE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            ),
         ],
     )
     def generate_note_file_uploads(
@@ -445,7 +478,12 @@ class Mutation:
         permission_classes=[IsAuthenticated],
         extensions=[
             HasPerm(Attachment.perms.ADD),
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id"),
+            PermissionedQuerySet(
+                model=Note,
+                perms=[NotePermissions.CHANGE],
+                organization_field="organization_id",
+                allow_implicit_org=True,
+            ),
         ],
     )
     def resolve_note_file_uploads(
