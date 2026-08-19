@@ -32,7 +32,7 @@ def organization_get_for_member(
         return None
 
 
-def permission_group_for_user(user: User, org_id: str, template_name: str) -> PermissionGroup:
+def permission_group_for_user(*, user: User, org_id: str, template_name: str) -> PermissionGroup:
     """Return the ``PermissionGroup`` matching *template_name* for *user* in org *org_id*.
 
     Validates that the organization exists, the user is a member, and a

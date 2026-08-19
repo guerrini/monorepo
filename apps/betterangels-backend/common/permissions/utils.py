@@ -6,12 +6,14 @@ from typing import Any, Sequence, Tuple, Type, TypeVar
 
 import strawberry
 from django.contrib.auth.models import AbstractBaseUser, Group
+from django.core.exceptions import ValidationError
 from django.db.models import Exists, Model, OuterRef, Q, QuerySet, TextChoices
 from django.utils.encoding import force_str
 from guardian.shortcuts import assign_perm
 from organizations.models import Organization
 from strawberry.types import Info
 from strawberry_django.auth.utils import get_current_user
+from strawberry_django.permissions import DjangoNoPermission
 
 from common.errors import UnauthenticatedGQLError
 
@@ -231,6 +233,12 @@ def get_current_organization(info: Info) -> str:
     Companion to ``get_current_user(info)`` — use it anywhere a schema
     method needs the active organization for selector/service calls.
 
+    Only safe behind ``HasOrgPerm`` or ``PermissionedQuerySet``, both of
+    which reject a missing or malformed header via ``require_organization_id``
+    before a resolver body runs.  On its own this returns the string
+    ``"None"`` when the header is absent rather than refusing — tracked in
+    #2328.
+
     Raises:
         ``AttributeError`` if the request does not have ``organization_id``
         set.  This only happens when a field/mutation uses ``@HasOrgPerm``
@@ -238,6 +246,39 @@ def get_current_organization(info: Info) -> str:
         error.
     """
     return str(info.context.request.organization_id)
+
+
+def require_organization_id(info: Info) -> str:
+    """Return the active organization ID, for use *inside a permission extension*.
+
+    Raises ``DjangoNoPermission`` when the ``X-Organization-ID`` header is
+    absent.  That exception is strawberry-django's internal signal: it is
+    caught in ``DjangoPermissionExtension.resolve`` and turned into the
+    extension's configured denial.  It is only caught around the call to
+    ``resolve_for_user``, so it must be raised from within that call stack —
+    raised anywhere else (an ``__init__``, a ``resolve`` override running
+    before ``super()``) it escapes the framework and surfaces as a raw
+    error instead of a typed one.
+
+    Resolver *bodies* want ``get_current_organization`` instead, which
+    reports the same condition with an exception the resolver layer knows
+    how to render.
+    """
+    org_id = info.context.request.organization_id
+    if org_id is None:
+        raise DjangoNoPermission("Organization ID (X-Organization-ID header) is required.")
+
+    # The header is client-supplied, so it may not be a usable primary key.
+    # Left alone it reaches the ORM inside a filter and raises ValueError from
+    # within the query ("Field 'id' expected a number but got 'abc'"), which
+    # escapes as an unhandled error rather than a denial.  ``to_python`` is the
+    # field's own coercion, so this stays correct if the key type ever changes.
+    try:
+        Organization._meta.pk.to_python(org_id)
+    except ValidationError:
+        raise DjangoNoPermission("Organization ID (X-Organization-ID header) is not a valid organization ID.")
+
+    return str(org_id)
 
 
 _T = TypeVar("_T", bound=Model)

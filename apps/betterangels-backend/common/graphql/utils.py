@@ -1,11 +1,74 @@
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from strawberry import ID, Maybe
+from strawberry.types import Info
+from strawberry_django.auth.utils import get_current_user
 
-from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
+from accounts.models import PermissionGroup, User
+from accounts.selectors import permission_group_for_user
+from common.permissions.config import TemplateConfig
+from common.permissions.utils import get_current_organization
+from organizations.models import Organization
+from django.core.exceptions import ImproperlyConfigured, ObjectDoesNotExist, PermissionDenied
 from django.db.models import Model, QuerySet
 
 T = TypeVar("T", bound=Model)
+
+
+def active_organization(info: Info) -> Organization:
+    """Return the ``Organization`` the active-org header names.
+
+    Only correct behind ``HasOrgPerm``, which has already established that the
+    caller holds the permission *in that organization* — so the row exists and
+    this cannot raise ``DoesNotExist``.  It is a second read of something the
+    extension already resolved; collapsing that would mean stashing the object
+    on the request context, which is the untyped coupling ``permissioned_qs``
+    exists to contain, so it is deliberately left as an explicit query.
+    """
+    return Organization.objects.get(pk=get_current_organization(info))
+
+
+def permission_group_for_request(info: Info, *, template: TemplateConfig) -> PermissionGroup:
+    """Return the caller's *template* permission group in the active organization.
+
+    The organization comes from the ``X-Organization-ID`` header, so this is
+    only correct behind ``HasOrgPerm`` or ``PermissionedQuerySet``, which
+    reject a missing or malformed header before the resolver body runs.
+
+    Takes the ``TemplateConfig`` rather than its name so a mistyped template
+    fails at import rather than at request time.
+    """
+    return permission_group_for_user(
+        user=cast(User, get_current_user(info)),
+        org_id=get_current_organization(info),
+        template_name=template.name,
+    )
+
+
+def permissioned_qs(info: Info, model: type[T]) -> QuerySet[T]:
+    """Return the queryset ``PermissionedQuerySet`` prepared for this resolver.
+
+    The extension leaves it on the request context, which is untyped, so
+    reading it directly gives an annotation no checker can verify.  Going
+    through here keeps that single unchecked read in one place, and the model
+    check makes it honest: a resolver whose extension names a different model
+    would otherwise filter one table and look up ids from another, which
+    fails as a spurious denial rather than as anything that points at the
+    cause.
+
+    A resolver with no extension at all raises ``AttributeError`` from the
+    read below.  That is deliberate: it is already loud and its traceback
+    names this line, so wrapping it would add a branch to improve a message
+    that is not the one costing anyone time.
+    """
+    qs = info.context.qs
+
+    if qs.model is not model:
+        raise ImproperlyConfigured(
+            f"PermissionedQuerySet is configured for {qs.model.__name__}, but the resolver expects {model.__name__}."
+        )
+
+    return cast(QuerySet[T], qs)
 
 
 def get_object_or_permission_error(

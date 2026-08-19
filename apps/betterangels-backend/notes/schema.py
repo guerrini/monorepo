@@ -2,8 +2,8 @@ from typing import Optional, cast
 
 import strawberry
 import strawberry_django
+from accounts.extensions import HasOrgPerm
 from accounts.models import User
-from accounts.selectors import resolve_permission_group
 from accounts.types import OrganizationFilter, OrganizationOrder, OrganizationType
 from clients.models import ClientProfileImportRecord
 from common.graphql.extensions import PermissionedQuerySet
@@ -12,7 +12,12 @@ from common.graphql.types import (
     DeleteDjangoObjectInput,
     DeletedObjectType,
 )
-from common.graphql.utils import get_object_or_permission_error, maybe_int_value
+from common.graphql.utils import (
+    get_object_or_permission_error,
+    maybe_int_value,
+    permission_group_for_request,
+    permissioned_qs,
+)
 from common.models import Attachment
 from common.permissions.utils import IsAuthenticated
 from common.services.types import UploadRequest, UploadConfirmation
@@ -38,7 +43,6 @@ from notes.utils import NoteReverter
 from organizations.models import Organization
 from strawberry import asdict
 from strawberry.types import Info
-from strawberry_django import mutations
 from strawberry_django.auth.utils import get_current_user
 from strawberry_django.pagination import OffsetPaginated
 from strawberry_django.permissions import HasPerm, HasRetvalPerm
@@ -119,16 +123,15 @@ class Query:
 
 @strawberry.type
 class Mutation:
-    # TODO(org-scoping): Migrate from resolve_permission_group() (first-match org)
-    # + PermissionedQuerySet to HasOrgPerm + get_current_organization(info),
-    # matching shelters/schema.py.  Affects create_note, update_note,
-    # update_note_location, revert_note, delete_note, create_note_service_request,
-    # and import_note.  The new note attachment mutations are already safe —
-    # their service layer passes organization_id=note.organization_id.
-    # Defer to a dedicated PR — touches 7 mutations + their tests.
+    # NOTE(permission model): Writes are org-owned — mutations resolve the
+    # active organization from the X-Organization-ID header, either via
+    # HasOrgPerm (no object yet, e.g. create) or via PermissionedQuerySet's
+    # organization_field (scoping an existing record).  Reads (notes/note via
+    # HasRetvalPerm) are platform-shared by design — all orgs can see client
+    # interactions across orgs.  See docs/teams_org_scoping.md.
 
     # Notes
-    @strawberry_django.mutation(permission_classes=[IsAuthenticated], extensions=[HasPerm(NotePermissions.ADD)])
+    @strawberry_django.mutation(permission_classes=[IsAuthenticated], extensions=[HasOrgPerm(NotePermissions.ADD)])
     def create_note(self, info: Info, data: CreateNoteInput) -> NoteType:
         """
         Create a note with optional nested relations (location, services, tasks).
@@ -136,20 +139,18 @@ class Mutation:
         callers that only send core note fields.
         """
         user = cast(User, get_current_user(info))
-        permission_group = resolve_permission_group(user, template=CASEWORKER)
+        permission_group = permission_group_for_request(info, template=CASEWORKER)
 
         location_dict = asdict(data.location) if data.location else None
         provided_list = [asdict(s) for s in data.provided_services] if data.provided_services else None
         requested_list = [asdict(s) for s in data.requested_services] if data.requested_services else None
         tasks_list = [asdict(t) for t in data.tasks] if data.tasks else None
 
-        team_id = maybe_int_value(data.team_id)
-
         note = note_create(
             user=user,
             permission_group=permission_group,
             purpose=data.purpose,
-            team_id=team_id,
+            team_id=maybe_int_value(data.team_id),
             public_details=data.public_details or "",
             private_details=data.private_details or "",
             client_profile_id=str(data.client_profile) if data.client_profile else None,
@@ -167,13 +168,15 @@ class Mutation:
 
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
-        extensions=[PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE])],
+        extensions=[
+            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id")
+        ],
     )
     def update_note(self, info: Info, data: UpdateNoteInput) -> NoteType:
         user = cast(User, get_current_user(info))
-        permission_group = resolve_permission_group(user, template=CASEWORKER)
+        permission_group = permission_group_for_request(info, template=CASEWORKER)
 
-        qs: QuerySet[Note] = info.context.qs
+        qs = permissioned_qs(info, Note)
 
         clean = asdict(data)
         # Guarded on the input field so an unmentioned team stays unmentioned:
@@ -194,10 +197,12 @@ class Mutation:
 
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
-        extensions=[PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE])],
+        extensions=[
+            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id")
+        ],
     )
     def update_note_location(self, info: Info, data: UpdateNoteLocationInput) -> NoteType:
-        qs: QuerySet[Note] = info.context.qs
+        qs = permissioned_qs(info, Note)
         note = get_object_or_permission_error(qs, data.id)
 
         location_data = cast(dict, strawberry.asdict(data)["location"])
@@ -207,10 +212,12 @@ class Mutation:
 
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
-        extensions=[PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE])],
+        extensions=[
+            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id")
+        ],
     )
     def revert_note(self, info: Info, data: RevertNoteInput) -> NoteType:
-        qs: QuerySet[Note] = info.context.qs
+        qs = permissioned_qs(info, Note)
         note = get_object_or_permission_error(qs, data.id)
 
         NoteReverter(note_id=data.id).revert_to_revert_before_timestamp(
@@ -220,26 +227,44 @@ class Mutation:
 
         return cast(NoteType, note)
 
-    delete_note: NoteType = mutations.delete(
-        DeleteDjangoObjectInput,
+    @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
         extensions=[
-            HasRetvalPerm(perms=NotePermissions.DELETE),
+            PermissionedQuerySet(model=Note, perms=[NotePermissions.DELETE], organization_field="organization_id")
         ],
     )
+    def delete_note(self, info: Info, data: DeleteDjangoObjectInput) -> NoteType:
+        """Delete a note, scoped to the active organization.
+
+        Returns the deleted instance so the mutation can keep its existing
+        ``NoteType`` return shape rather than the ``DeletedObjectType`` the
+        newer delete mutations use — changing it would break clients.  Only
+        ``id`` is meaningful on the result: the row is gone, so any field
+        that resolves through a relation reads an empty set.
+        """
+        qs = permissioned_qs(info, Note)
+        note = get_object_or_permission_error(
+            qs,
+            data.id,
+            error_message="You do not have permission to delete this note.",
+        )
+        pk = note.pk
+        note.delete()
+        note.pk = pk  # return the deleted note's ID in the response
+        return cast(NoteType, note)
 
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
         extensions=[
-            HasPerm(ServiceRequestPermissions.ADD),
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE]),
+            HasOrgPerm(ServiceRequestPermissions.ADD),
+            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id"),
         ],
     )
     def create_note_service_request(self, info: Info, data: CreateNoteServiceRequestInput) -> ServiceRequestType:
         user = cast(User, get_current_user(info))
-        permission_group = resolve_permission_group(user, template=CASEWORKER)
+        permission_group = permission_group_for_request(info, template=CASEWORKER)
 
-        qs: QuerySet[Note] = info.context.qs
+        qs = permissioned_qs(info, Note)
         note = get_object_or_permission_error(qs, str(data.note_id))
 
         service_requests = note_service_request_create(
@@ -259,13 +284,22 @@ class Mutation:
 
     @strawberry_django.mutation(
         permission_classes=[IsAuthenticated],
-        extensions=[PermissionedQuerySet(model=ServiceRequest, perms=[ServiceRequestPermissions.DELETE])],
+        extensions=[
+            PermissionedQuerySet(
+                model=ServiceRequest,
+                perms=[ServiceRequestPermissions.DELETE],
+                # A ServiceRequest has no organization of its own; it takes the
+                # one from the note it hangs off, and a note references it as
+                # either provided or requested.
+                organization_field=["provided_notes__organization_id", "requested_notes__organization_id"],
+            )
+        ],
     )
     def delete_service_request(self, info: Info, data: DeleteDjangoObjectInput) -> DeletedObjectType:
         """
         NOTE: this function will need to change once ServiceRequests are able to be associated with zero or more than one Note
         """
-        qs: QuerySet[ServiceRequest] = info.context.qs
+        qs = permissioned_qs(info, ServiceRequest)
         sr = get_object_or_permission_error(
             qs, data.id, error_message="You do not have permission to delete this service request."
         )
@@ -293,7 +327,11 @@ class Mutation:
         )
 
     @strawberry_django.mutation(
-        permission_classes=[IsAuthenticated], extensions=[HasPerm(NoteImportRecordPermissions.ADD)]
+        permission_classes=[IsAuthenticated],
+        extensions=[
+            HasPerm(NoteImportRecordPermissions.ADD),
+            HasOrgPerm(NotePermissions.ADD),
+        ],
     )
     def import_note(self, info: Info, data: ImportNoteInput) -> NoteImportRecordType:
         """
@@ -327,9 +365,11 @@ class Mutation:
 
         import_job = NoteDataImport.objects.get(id=data.import_job_id)
         user = cast(User, get_current_user(info))
-        permission_group = resolve_permission_group(user, template=CASEWORKER)
+        permission_group = permission_group_for_request(info, template=CASEWORKER)
         try:
             with transaction.atomic():
+                # Validation happens in note_create, inside the try so a bad
+                # teamId is recorded as a failed import row.
                 note = note_create(
                     user=user,
                     permission_group=permission_group,
@@ -376,7 +416,7 @@ class Mutation:
         permission_classes=[IsAuthenticated],
         extensions=[
             HasPerm(Attachment.perms.ADD),
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE]),
+            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id"),
         ],
     )
     def generate_note_file_uploads(
@@ -386,7 +426,7 @@ class Mutation:
     ) -> AuthorizedPresignedS3UploadsType:
         user = cast(User, get_current_user(info))
 
-        qs: QuerySet[Note] = info.context.qs
+        qs = permissioned_qs(info, Note)
         get_object_or_permission_error(qs, data.note_id)
 
         uploads = [
@@ -405,7 +445,7 @@ class Mutation:
         permission_classes=[IsAuthenticated],
         extensions=[
             HasPerm(Attachment.perms.ADD),
-            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE]),
+            PermissionedQuerySet(model=Note, perms=[NotePermissions.CHANGE], organization_field="organization_id"),
         ],
     )
     def resolve_note_file_uploads(
@@ -415,7 +455,7 @@ class Mutation:
     ) -> NoteAttachmentUploadsType:
         user = cast(User, get_current_user(info))
 
-        qs: QuerySet[Note] = info.context.qs
+        qs = permissioned_qs(info, Note)
         note = get_object_or_permission_error(qs, data.note_id)
 
         attachment_list = [
