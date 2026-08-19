@@ -98,6 +98,16 @@ class TeamQueryOrgScopingTestCase(TeamGraphQLBaseTestCase):
         self.assertIsNotNone(response.get("errors"))
         self.assertIsNone((response.get("data") or {}).get("teams"))
 
+    def test_denies_a_request_with_no_org_header(self) -> None:
+        """The exact shape an app build older than #2330 sends.
+
+        Those builds relied on the server guessing an organization, which is
+        how a multi-org user was served another organization's teams.
+        """
+        self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
+
+        self._assert_denied(self._teams_query())
+
     def test_returns_only_the_active_orgs_teams(self) -> None:
         response = self._teams_query()
 
