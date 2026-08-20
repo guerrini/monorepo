@@ -95,7 +95,7 @@ class TeamQueryOrgScopingTestCase(TeamGraphQLBaseTestCase):
         """
         self.graphql_client.defaults.pop("HTTP_X_ORGANIZATION_ID", None)
 
-        self._assert_denied(self._teams_query())
+        self._assert_denied(self.execute_graphql(self.get_teams_query()))
 
     def test_returns_only_the_active_orgs_teams(self) -> None:
         response = self.execute_graphql(self.get_teams_query())
